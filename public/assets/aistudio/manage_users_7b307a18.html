@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Manage Users</title>
+    <style>
+        body{
+            font-family: Arial, sans-serif;
+            background:#f4f4f4;
+            padding:20px;
+        }
+        .container{
+            background:white;
+            padding:20px;
+            border-radius:10px;
+        }
+        input, select{
+            width:100%;
+            padding:10px;
+            margin:10px 0;
+        }
+        button{
+            background:#007bff;
+            color:white;
+            border:none;
+            padding:10px 20px;
+            cursor:pointer;
+        }
+        table{
+            width:100%;
+            margin-top:20px;
+            border-collapse:collapse;
+        }
+        th, td{
+            border:1px solid #ddd;
+            padding:10px;
+        }
+        th{
+            background:#007bff;
+            color:white;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Manage Users</h1>
+
+    <input type="text" placeholder="Full Name">
+    <input type="email" placeholder="Email">
+
+    <select>
+        <option>Select Role</option>
+        <option>Admin</option>
+        <option>Headteacher</option>
+        <option>Teacher</option>
+        <option>Student</option>
+    </select>
+
+    <button>Add User</button>
+
+    <table>
+        <tr>
+            <th>ID</th>
+            <th>Name</th>
+            <th>Email</th>
+            <th>Role</th>
+            <th>Action</th>
+        </tr>
+        <tr>
+            <td>1</td>
+            <td>John Doe</td>
+            <td>john@gmail.com</td>
+            <td>Teacher</td>
+            <td>Edit | Delete</td>
+        </tr>
+    </table>
+</div>
+
+</body>
+</html>

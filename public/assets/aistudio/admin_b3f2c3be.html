@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard</title>
+
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f4f6f9;
+            padding: 20px;
+        }
+
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+
+        .dashboard {
+            max-width: 1000px;
+            margin: auto;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 20px;
+        }
+
+        .card {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            text-align: center;
+            font-size: 18px;
+            font-weight: bold;
+            color: #333;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            transition: 0.3s;
+        }
+
+        .card:hover {
+            transform: translateY(-5px);
+        }
+
+        .btn {
+            display: inline-block;
+            margin-top: 15px;
+            padding: 10px 15px;
+            text-decoration: none;
+            color: white;
+            background: #007bff;
+            border-radius: 5px;
+        }
+
+        .btn:hover {
+            background: #0056b3;
+        }
+       
+    </style>
+</head>
+<body>
+    
+    <h1>Admin Dashboard</h1>
+
+    <div class="dashboard">
+
+        <div class="card">
+            Manage Users
+            <br>
+            <a href="manage_users.html" class="btn">Open</a>
+        </div>
+
+        <div class="card">
+            Manage Subjects
+            <br>
+            <a href="manage_subjects.html" class="btn">Open</a>
+        </div>
+
+        <div class="card">
+            Generate Reports
+            <br>
+            <a href="reports.html" class="btn">Open</a>
+        </div>
+
+        <div class="card">
+            Database Backup
+            <br>
+            <a href="backup.html" class="btn">Open</a>
+        </div>
+
+    </div>
+
+</body>
+</html>

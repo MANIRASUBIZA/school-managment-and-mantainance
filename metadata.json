@@ -1,0 +1,6 @@
+{
+  "name": "EduChat School Management System",
+  "description": "Unified school management and EduChat platform for students, teachers, headteachers, and administrators with notes, quizzes, exams, results, reports, messaging, and SQLite database backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
