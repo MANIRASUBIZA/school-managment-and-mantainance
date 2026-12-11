@@ -2,11 +2,11 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
+import http from 'http';
 import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
-import type { QuizQuestion, User, UserRole } from './src/types';
+import type { QuizQuestion, User, UserRole } from './src/types.ts';
 import {
   computeDivision,
   computeGradeAndStatus,
@@ -15,8 +15,8 @@ import {
   verifyPassword,
   verifySessionToken,
   type SessionPayload,
-} from './server/auth';
-import { db, generateNextCode, initializeDatabase, UPLOADS_DIR } from './server/db';
+} from './server/auth.ts';
+import { db, generateNextCode, initializeDatabase, UPLOADS_DIR } from './server/db.ts';
 
 dotenv.config();
 initializeDatabase();
@@ -1386,18 +1386,51 @@ async function startServer(): Promise<void> {
     res.json({ filename, format: 'json', totalRecords, content: jsonPayload });
   });
 
-  // Error handler for multer / JSON parsing
-  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-    res.status(400).json({ error: err.message || 'Invalid request.' });
+  // Health check endpoint for fast readiness probes
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok' });
   });
 
-  // Vite dev middleware or production static files
-  if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
+  let port = Number(process.env.PORT);
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--port' && args[i + 1]) {
+      port = Number(args[i + 1]);
+      break;
+    }
+    if (args[i].startsWith('--port=')) {
+      port = Number(args[i].slice('--port='.length));
+      break;
+    }
+  }
+  const PORT = Number.isInteger(port) && port > 0 ? port : 3000;
+
+  app.set('trust proxy', 1);
+  const httpServer = http.createServer(app);
+  let viteServer: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
+
+  // Vite dev middleware in development, or prebuilt static files in production
+  const hasCliPort = process.argv.some((arg) => arg === '--port' || arg.startsWith('--port='));
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' &&
+      !hasCliPort &&
+      fs.existsSync(path.resolve(__dirname, 'dist', 'index.html')));
+
+  if (!isProduction) {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    const { createServer: createViteServer } = await import('vite');
+    viteServer = await createViteServer({
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: hmrDisabled ? false : undefined,
+        hmr: hmrDisabled ? false : { server: httpServer },
+        watch: hmrDisabled ? null : {},
+      },
       appType: 'spa',
     });
-    app.use(vite.middlewares);
+    app.use(viteServer.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
@@ -1406,11 +1439,87 @@ async function startServer(): Promise<void> {
     });
   }
 
-  const PORT = Number(process.env.PORT) || 3000;
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`School Management System running on http://0.0.0.0:${PORT}`);
+  // Error handler for API multer / JSON parsing and unexpected middleware errors
+  app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return;
+    if (req.path.startsWith('/api')) {
+      res.status(400).json({ error: err.message || 'Invalid request.' });
+      return;
+    }
+    res.status(500).type('text/plain').send('Internal Server Error');
   });
+
+  httpServer.keepAliveTimeout = 5000;
+
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceExit = setTimeout(() => process.exit(0), 500);
+    forceExit.unref();
+    httpServer.close(() => {
+      const finalize = () => {
+        try {
+          db.close();
+        } catch {
+          // Ignore if database is already closed
+        }
+        process.exit(0);
+      };
+      if (viteServer) {
+        viteServer.close().finally(finalize);
+      } else {
+        finalize();
+      }
+    });
+    httpServer.closeAllConnections?.();
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+
+  const tryListen = (useIpv6DualStack: boolean): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      const onError = (err: NodeJS.ErrnoException) => {
+        httpServer.off('listening', onListening);
+        reject(err);
+      };
+      const onListening = () => {
+        httpServer.off('error', onError);
+        resolve();
+      };
+      httpServer.once('error', onError);
+      if (useIpv6DualStack) {
+        httpServer.listen({ port: PORT, host: '::', ipv6Only: false }, onListening);
+      } else {
+        httpServer.listen(PORT, '0.0.0.0', onListening);
+      }
+    });
+
+  let useDualStack = true;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    try {
+      await tryListen(useDualStack);
+      break;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (useDualStack && (code === 'EADDRNOTAVAIL' || code === 'EAFNOSUPPORT' || code === 'EINVAL')) {
+        useDualStack = false;
+        continue;
+      }
+      if (code === 'EADDRINUSE' && attempt < 11) {
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  console.log(`Server running on http://localhost:${PORT}`);
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection:', reason);
+});
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err);

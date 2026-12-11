@@ -37,8 +37,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [gender, setGender] = useState('male');
 
   // Claim Admin form (single administrator)
-  const [adminName, setAdminName] = useState('School Administrator');
-  const [adminEmail, setAdminEmail] = useState('admin@school.edu');
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
 
   // Newly registered pending session

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import type { UserRole } from '../src/types';
+import type { UserRole } from '../src/types.ts';
 
 const SESSION_SECRET =
   process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16

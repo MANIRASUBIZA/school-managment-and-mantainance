@@ -156,30 +156,30 @@ export const LandingView: React.FC<LandingViewProps> = ({ summary, onNavigateAut
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <p className="text-xs font-medium text-slate-500">Study Notes</p>
               <p className="mt-2 text-2xl font-bold font-mono text-slate-900 tabular-nums">
-                {counts ? counts.notes : '4'}
+                {counts ? counts.notes : '0'}
               </p>
               <p className="mt-1 text-xs text-slate-500">Downloadable &amp; readable inline</p>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <p className="text-xs font-medium text-slate-500">Interactive Quizzes</p>
               <p className="mt-2 text-2xl font-bold font-mono text-slate-900 tabular-nums">
-                {counts ? counts.quizzes : '4'}
+                {counts ? counts.quizzes : '0'}
               </p>
               <p className="mt-1 text-xs text-slate-500">Auto-graded into transcripts</p>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <p className="text-xs font-medium text-slate-500">Examinations</p>
               <p className="mt-2 text-2xl font-bold font-mono text-slate-900 tabular-nums">
-                {counts ? counts.exams : '4'}
+                {counts ? counts.exams : '0'}
               </p>
               <p className="mt-1 text-xs text-slate-500">Term, mid-term &amp; practical papers</p>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <p className="text-xs font-medium text-slate-500">Core Subjects</p>
               <p className="mt-2 text-2xl font-bold font-mono text-slate-900 tabular-nums">
-                {counts ? counts.subjects : '4'}
+                {counts ? counts.subjects : '0'}
               </p>
-              <p className="mt-1 text-xs text-slate-500">Mathematics, Physics, Ent., CS</p>
+              <p className="mt-1 text-xs text-slate-500">Configured by administrator</p>
             </div>
           </div>
         </section>
