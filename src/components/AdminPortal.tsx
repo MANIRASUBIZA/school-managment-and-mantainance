@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   BookOpen,
   CheckCircle2,
   Database,
@@ -11,9 +12,23 @@ import {
   Users,
 } from 'lucide-react';
 import { apiRequest, toCsv, triggerTextDownload } from '../lib/api';
-import type { BackupLog, ReportsOverview, Subject, User, UserRole } from '../types';
+import type {
+  BackupLog,
+  PromotionPolicy,
+  ReportsOverview,
+  StudentPromotionLog,
+  Subject,
+  User,
+  UserRole,
+} from '../types';
 
-export type AdminSection = 'overview' | 'users' | 'subjects' | 'reports' | 'backup';
+export type AdminSection =
+  | 'overview'
+  | 'admissions'
+  | 'users'
+  | 'subjects'
+  | 'reports'
+  | 'backup';
 
 interface AdminPortalProps {
   token: string;
@@ -75,11 +90,34 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [attClasses, setAttClasses] = useState(4);
   const [attNotes, setAttNotes] = useState('');
 
+  // Admissions & Promotion Policy state
+  const [admissionStudents, setAdmissionStudents] = useState<User[]>([]);
+  const [promotionLogs, setPromotionLogs] = useState<StudentPromotionLog[]>([]);
+  const [admissionFilter, setAdmissionFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
+  const [admissionRemarks, setAdmissionRemarks] = useState<Record<number, string>>({});
+  const [policyForm, setPolicyForm] = useState<PromotionPolicy>({
+    academic_year: '2026',
+    min_promotion_marks: 50,
+    min_entry_marks: 50,
+    class_thresholds: {
+      'Senior 1': 50,
+      'Senior 2': 50,
+      'Senior 3': 50,
+      'Senior 4': 50,
+      'Senior 5': 50,
+      'Senior 6': 50,
+    },
+    allow_student_annual_update: true,
+    updated_at: '',
+    updated_by: '',
+  });
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
   async function loadAllAdminData() {
     setLoading(true);
     setError(null);
     try {
-      const [usersRes, subRes, repRes, bakRes] = await Promise.all([
+      const [usersRes, subRes, repRes, bakRes, admRes] = await Promise.all([
         apiRequest<{ users: User[] }>('/api/admin/users', { token }),
         apiRequest<{ subjects: Subject[] }>('/api/subjects', { token }),
         apiRequest<ReportsOverview>('/api/reports/overview', { token }),
@@ -87,12 +125,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           '/api/admin/backups',
           { token }
         ),
+        apiRequest<{
+          students: User[];
+          policy: PromotionPolicy;
+          promotionLogs: StudentPromotionLog[];
+        }>('/api/admin/admissions', { token }),
       ]);
       setUsers(usersRes.users);
       setSubjects(subRes.subjects);
       setReports(repRes);
       setTableStats(bakRes.tableStats);
       setBackupLogs(bakRes.logs);
+      setAdmissionStudents(admRes.students);
+      setPolicyForm(admRes.policy);
+      setPromotionLogs(admRes.promotionLogs);
 
       const firstTeacher = usersRes.users.find((u) => u.role === 'teacher');
       if (firstTeacher && !attTeacherId) {
@@ -130,6 +176,94 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       }),
     [users, roleFilter, userSearch]
   );
+
+  const pendingAdmissionsCount = useMemo(
+    () => admissionStudents.filter((s) => s.admission_status === 'Pending').length,
+    [admissionStudents]
+  );
+
+  const filteredAdmissionStudents = useMemo(() => {
+    if (admissionFilter === 'All') return admissionStudents;
+    return admissionStudents.filter((s) => s.admission_status === admissionFilter);
+  }, [admissionStudents, admissionFilter]);
+
+  async function handleConfirmAdmission(studentId: number) {
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ student: User }>(`/api/admin/admissions/${studentId}/confirm`, {
+        method: 'POST',
+        token,
+        body: { remarks: admissionRemarks[studentId] || '' },
+      });
+      setFeedback(
+        `Registration confirmed for ${res.student.full_name}. Admission Letter ${res.student.admission_letter_code} issued.`
+      );
+      await loadAllAdminData();
+      onDirectoryChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to confirm student registration.');
+    }
+  }
+
+  async function handleRejectAdmission(studentId: number) {
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ student: User }>(`/api/admin/admissions/${studentId}/reject`, {
+        method: 'POST',
+        token,
+        body: { remarks: admissionRemarks[studentId] || '' },
+      });
+      setFeedback(`Registration declined for ${res.student.full_name}.`);
+      await loadAllAdminData();
+      onDirectoryChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to decline student registration.');
+    }
+  }
+
+  async function handleSavePromotionPolicy(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setFeedback(null);
+    setSavingPolicy(true);
+    try {
+      const res = await apiRequest<{ policy: PromotionPolicy }>('/api/promotion-policy', {
+        method: 'PUT',
+        token,
+        body: policyForm,
+      });
+      setPolicyForm(res.policy);
+      setFeedback(
+        `Academic year ${res.policy.academic_year} promotion marks policy saved (${res.policy.min_promotion_marks}% default threshold).`
+      );
+      await loadAllAdminData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save promotion marks policy.');
+    } finally {
+      setSavingPolicy(false);
+    }
+  }
+
+  function exportPromotionLogsCsv() {
+    const csv = toCsv(
+      ['Student ID', 'Name', 'From', 'To', 'Entered Marks', 'DB Marks', 'Required', 'Outcome', 'Reason', 'Date'],
+      promotionLogs.map((l) => [
+        l.student_code,
+        l.student_name,
+        `${l.from_class} (${l.from_year})`,
+        `${l.to_class} (${l.to_year})`,
+        `${l.entered_marks}%`,
+        l.database_marks !== null ? `${l.database_marks}%` : '—',
+        `${l.required_marks}%`,
+        l.outcome,
+        l.reason,
+        l.created_at,
+      ])
+    );
+    triggerTextDownload(csv, 'annual_promotion_verification_log.csv', 'text/csv;charset=utf-8');
+  }
 
   async function handleSaveUser(e: React.FormEvent) {
     e.preventDefault();
@@ -386,6 +520,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           {(
             [
               ['overview', 'Overview'],
+              [
+                'admissions',
+                pendingAdmissionsCount > 0
+                  ? `Admissions (${pendingAdmissionsCount})`
+                  : 'Admissions & Promotion',
+              ],
               ['users', 'Manage Users'],
               ['subjects', 'Manage Subjects'],
               ['reports', 'Reports'],
@@ -431,7 +571,29 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         <>
           {/* OVERVIEW (admin.html) */}
           {section === 'overview' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5">
+              <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-xs font-medium">Admissions &amp; Promotion</span>
+                    <Award className="w-4 h-4 text-[#0F2D52]" />
+                  </div>
+                  <p className="mt-3 text-3xl font-bold font-mono text-slate-900 tabular-nums">
+                    {pendingAdmissionsCount}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Pending student approvals · Min {policyForm.min_promotion_marks}%
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChangeSection('admissions')}
+                  className="mt-5 w-full py-2 px-3 text-xs font-semibold text-white bg-[#0F2D52] rounded-lg hover:bg-[#1A3F6E] cursor-pointer"
+                >
+                  Review Admissions
+                </button>
+              </div>
+
               <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between text-slate-500">
@@ -442,7 +604,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     {users.length}
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
-                    Students, teachers, headteachers &amp; admins
+                    Students, teachers, DOS, headteacher &amp; admin
                   </p>
                 </div>
                 <button
@@ -503,7 +665,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <p className="mt-3 text-3xl font-bold font-mono text-slate-900 tabular-nums">
                     {tableStats.reduce((sum, t) => sum + t.count, 0)}
                   </p>
-                  <p className="mt-1 text-xs text-slate-500">Total rows across 8 SQLite tables</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Total rows across {tableStats.length || 12} SQLite tables
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -512,6 +676,368 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 >
                   Open Backup Console
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* ADMISSIONS CONFIRMATION & ACADEMIC YEAR PROMOTION POLICY */}
+          {section === 'admissions' && (
+            <div className="space-y-6">
+              {/* Student Registration Confirmations */}
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      New Student Registrations &amp; Admission Letters ({filteredAdmissionStudents.length})
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Review entry marks submitted by registering students. Confirming registration
+                      automatically issues an Official Admission Letter.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                    {(['All', 'Pending', 'Approved', 'Rejected'] as const).map((statusTab) => (
+                      <button
+                        key={statusTab}
+                        type="button"
+                        onClick={() => setAdmissionFilter(statusTab)}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          admissionFilter === statusTab
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {statusTab}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {filteredAdmissionStudents.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500">
+                    No student records match the {admissionFilter} filter.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="text-left font-medium px-5 py-3">Student</th>
+                          <th className="text-left font-medium px-5 py-3">Class &amp; Year</th>
+                          <th className="text-right font-medium px-5 py-3">Entry Marks</th>
+                          <th className="text-left font-medium px-5 py-3">Status &amp; Letter</th>
+                          <th className="text-left font-medium px-5 py-3">Remarks / Note</th>
+                          <th className="text-right font-medium px-5 py-3">Decision</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredAdmissionStudents.map((st) => {
+                          const belowMinEntry =
+                            st.entry_marks !== null && st.entry_marks < policyForm.min_entry_marks;
+                          return (
+                            <tr key={st.id} className="hover:bg-slate-50/70">
+                              <td className="px-5 py-3.5">
+                                <p className="font-medium text-slate-900">{st.full_name}</p>
+                                <p className="text-xs text-slate-500">
+                                  <span className="font-mono">{st.student_code}</span> · {st.email}
+                                </p>
+                              </td>
+                              <td className="px-5 py-3.5 text-slate-700 whitespace-nowrap">
+                                {st.class_name} ·{' '}
+                                <span className="font-mono">{st.academic_year}</span>
+                              </td>
+                              <td className="px-5 py-3.5 text-right font-mono tabular-nums">
+                                <span
+                                  className={`font-semibold ${
+                                    belowMinEntry ? 'text-amber-700' : 'text-slate-900'
+                                  }`}
+                                >
+                                  {st.entry_marks !== null ? `${st.entry_marks}%` : '—'}
+                                </span>
+                              </td>
+                              <td className="px-5 py-3.5 text-xs">
+                                <p
+                                  className={`font-semibold ${
+                                    st.admission_status === 'Approved'
+                                      ? 'text-emerald-700'
+                                      : st.admission_status === 'Rejected'
+                                      ? 'text-red-700'
+                                      : 'text-amber-700'
+                                  }`}
+                                >
+                                  {st.admission_status}
+                                </p>
+                                <p className="font-mono text-[11px] text-slate-500">
+                                  {st.admission_letter_code || 'Not issued'}
+                                </p>
+                              </td>
+                              <td className="px-5 py-3.5">
+                                {st.admission_status === 'Approved' ? (
+                                  <span className="text-xs text-slate-600">
+                                    {st.admission_remarks || `Confirmed by ${st.approved_by || 'Admin'}`}
+                                  </span>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={admissionRemarks[st.id] ?? ''}
+                                    onChange={(e) =>
+                                      setAdmissionRemarks((prev) => ({
+                                        ...prev,
+                                        [st.id]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="Optional remarks..."
+                                    maxLength={250}
+                                    className="w-44 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+                                  />
+                                )}
+                              </td>
+                              <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                                {st.admission_status !== 'Approved' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleConfirmAdmission(st.id)}
+                                    className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 cursor-pointer"
+                                  >
+                                    Confirm &amp; Issue Letter
+                                  </button>
+                                )}
+                                {st.admission_status === 'Pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRejectAdmission(st.id)}
+                                    className="ml-2 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
+                                  >
+                                    Decline
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Start-of-Year Promotion Policy Setup */}
+              <form
+                onSubmit={handleSavePromotionPolicy}
+                className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+              >
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Academic Year Promotion Marks Policy (Start of Year Setup)
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Set the minimum marks required for students to promote from one year/class to the
+                    next. Students entering marks below this requirement are automatically denied
+                    promotion.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label
+                      htmlFor="promo-year"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Target Academic Year
+                    </label>
+                    <input
+                      id="promo-year"
+                      type="text"
+                      required
+                      value={policyForm.academic_year}
+                      onChange={(e) =>
+                        setPolicyForm((prev) => ({ ...prev, academic_year: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="promo-min-marks"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Default Promotion Marks (%)
+                    </label>
+                    <input
+                      id="promo-min-marks"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.1"
+                      required
+                      value={policyForm.min_promotion_marks}
+                      onChange={(e) =>
+                        setPolicyForm((prev) => ({
+                          ...prev,
+                          min_promotion_marks: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="promo-entry-marks"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Benchmark Entry Marks (%)
+                    </label>
+                    <input
+                      id="promo-entry-marks"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.1"
+                      required
+                      value={policyForm.min_entry_marks}
+                      onChange={(e) =>
+                        setPolicyForm((prev) => ({
+                          ...prev,
+                          min_entry_marks: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-slate-700 mb-2">
+                    Minimum Promotion Marks by Target Class (%)
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                    {['Senior 1', 'Senior 2', 'Senior 3', 'Senior 4', 'Senior 5', 'Senior 6'].map(
+                      (cls) => (
+                        <div key={cls}>
+                          <label
+                            htmlFor={`promo-cls-${cls}`}
+                            className="block text-[11px] text-slate-500 mb-1"
+                          >
+                            {cls}
+                          </label>
+                          <input
+                            id={`promo-cls-${cls}`}
+                            type="number"
+                            min={0}
+                            max={100}
+                            step="0.1"
+                            required
+                            value={policyForm.class_thresholds[cls] ?? policyForm.min_promotion_marks}
+                            onChange={(e) =>
+                              setPolicyForm((prev) => ({
+                                ...prev,
+                                class_thresholds: {
+                                  ...prev.class_thresholds,
+                                  [cls]: Number(e.target.value),
+                                },
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-100">
+                  <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={policyForm.allow_student_annual_update}
+                      onChange={(e) =>
+                        setPolicyForm((prev) => ({
+                          ...prev,
+                          allow_student_annual_update: e.target.checked,
+                        }))
+                      }
+                    />
+                    Allow students to submit annual year-to-year account updates
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={savingPolicy}
+                    className="px-5 py-2.5 text-xs font-semibold text-white bg-[#0F2D52] rounded-lg hover:bg-[#1A3F6E] disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingPolicy ? 'Saving Policy...' : 'Save Promotion Policy'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Annual Promotion Verification Log */}
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Annual Account Promotion &amp; Marks Verification Log ({promotionLogs.length})
+                  </h2>
+                  <button
+                    type="button"
+                    disabled={promotionLogs.length === 0}
+                    onClick={exportPromotionLogsCsv}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export CSV
+                  </button>
+                </div>
+                {promotionLogs.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500">
+                    No student annual account updates attempted yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="text-left font-medium px-5 py-3">Student</th>
+                          <th className="text-left font-medium px-5 py-3">Transition</th>
+                          <th className="text-right font-medium px-5 py-3">Entered</th>
+                          <th className="text-right font-medium px-5 py-3">DB Marks</th>
+                          <th className="text-right font-medium px-5 py-3">Required</th>
+                          <th className="text-left font-medium px-5 py-3">Outcome</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {promotionLogs.map((log) => (
+                          <tr key={log.id}>
+                            <td className="px-5 py-3">
+                              <p className="font-medium text-slate-900">{log.student_name}</p>
+                              <p className="text-xs font-mono text-slate-500">{log.student_code}</p>
+                            </td>
+                            <td className="px-5 py-3 text-xs text-slate-700 whitespace-nowrap">
+                              {log.from_class} ({log.from_year}) → {log.to_class} ({log.to_year})
+                            </td>
+                            <td className="px-5 py-3 text-right font-mono tabular-nums">
+                              {log.entered_marks}%
+                            </td>
+                            <td className="px-5 py-3 text-right font-mono tabular-nums">
+                              {log.database_marks !== null ? `${log.database_marks}%` : '—'}
+                            </td>
+                            <td className="px-5 py-3 text-right font-mono tabular-nums">
+                              {log.required_marks}%
+                            </td>
+                            <td className="px-5 py-3 text-xs">
+                              <p
+                                className={`font-semibold ${
+                                  log.outcome === 'Promoted' ? 'text-emerald-700' : 'text-red-700'
+                                }`}
+                              >
+                                {log.outcome}
+                              </p>
+                              <p className="text-[11px] text-slate-500">{log.reason}</p>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -592,11 +1118,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <label className="block text-xs font-medium text-slate-700 mb-1">Role</label>
                     <select
                       value={uRole}
-                      onChange={(e) => setURole(e.target.value as UserRole)}
+                      onChange={(e) => {
+                        const nextRole = e.target.value as UserRole;
+                        setURole(nextRole);
+                        if (!editingUserId) {
+                          if (nextRole === 'dos') setUClass('Academic Office');
+                          else if (nextRole === 'headteacher') setUClass('Administration');
+                          else if (nextRole === 'admin') setUClass('System Administration');
+                          else if (nextRole === 'teacher' && (uClass === 'Senior 5' || uClass === 'Academic Office')) {
+                            setUClass('Sciences Dept');
+                          } else if (nextRole === 'student') {
+                            setUClass('Senior 5');
+                          }
+                        }
+                      }}
                       className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
                     >
                       <option value="student">Student</option>
                       <option value="teacher">Teacher</option>
+                      <option value="dos">Director of Studies (DOS)</option>
                       <option value="headteacher">
                         {existingHeadteacher && existingHeadteacher.id !== editingUserId
                           ? 'Headteacher (Assigned)'
@@ -615,6 +1155,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     </label>
                     <input
                       type="text"
+                      list={uRole === 'student' ? 'admin-senior-classes' : undefined}
                       required
                       value={uClass}
                       onChange={(e) => setUClass(e.target.value)}
@@ -680,6 +1221,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <option value="all">All Roles</option>
                     <option value="student">Students</option>
                     <option value="teacher">Teachers</option>
+                    <option value="dos">Directors of Studies</option>
                     <option value="headteacher">Headteachers</option>
                     <option value="admin">Admins</option>
                   </select>
@@ -805,6 +1347,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <label className="block text-xs font-medium text-slate-700 mb-1">Class</label>
                     <input
                       type="text"
+                      list="admin-senior-classes"
                       required
                       value={sClass}
                       onChange={(e) => setSClass(e.target.value)}
@@ -1313,9 +1856,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div className="bg-white border border-slate-200 rounded-xl p-8">
                 <h2 className="text-xl font-bold text-slate-900">SQLite Database Backup</h2>
                 <p className="mt-2 text-sm text-slate-600 max-w-2xl">
-                  Generate and download a complete snapshot of all 8 school database tables (users,
-                  subjects, notes, quizzes, exams, results, attendance, and financial records).
-                  Sensitive password hashes are automatically omitted from exported files.
+                  Generate and download a complete snapshot of all {tableStats.length || 14} school
+                  database tables (users, subjects, notes, quizzes, exams, results, teacher
+                  attendance, student attendance, timetables, headteacher handover logs, student
+                  promotion logs, teacher-to-DOS reports, DOS-to-headteacher reports, and financial
+                  records). Sensitive password hashes are automatically omitted from exported files.
                 </p>
 
                 <div className="mt-6 flex flex-wrap items-center gap-4">
@@ -1402,6 +1947,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           )}
         </>
       )}
+      <datalist id="admin-senior-classes">
+        <option value="Senior 1" />
+        <option value="Senior 2" />
+        <option value="Senior 3" />
+        <option value="Senior 4" />
+        <option value="Senior 5" />
+        <option value="Senior 6" />
+      </datalist>
     </div>
   );
 };

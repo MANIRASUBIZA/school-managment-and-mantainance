@@ -33,6 +33,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [regPassword, setRegPassword] = useState('');
   const [role, setRole] = useState<UserRole>('student');
   const [className, setClassName] = useState('Senior 5');
+  const [entryMarks, setEntryMarks] = useState('');
   const [dob, setDob] = useState('');
   const [gender, setGender] = useState('male');
 
@@ -75,6 +76,20 @@ export const AuthView: React.FC<AuthViewProps> = ({
       return;
     }
 
+    let parsedEntryMarks: number | null = null;
+    if (role === 'student') {
+      if (!entryMarks.trim()) {
+        setError('Please enter your prior / entry marks (0–100%) to submit a student registration.');
+        return;
+      }
+      const num = Number(entryMarks);
+      if (Number.isNaN(num) || num < 0 || num > 100) {
+        setError('Entry marks must be a valid number between 0 and 100.');
+        return;
+      }
+      parsedEntryMarks = Math.round(num * 10) / 10;
+    }
+
     setLoading(true);
     try {
       const data = await apiRequest<{ user: User; token: string }>('/api/auth/register', {
@@ -86,6 +101,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           password: regPassword,
           role,
           class_name: className,
+          entry_marks: parsedEntryMarks,
           dob: dob || null,
           gender,
         },
@@ -121,18 +137,26 @@ export const AuthView: React.FC<AuthViewProps> = ({
   }
 
   if (mode === 'registered-success' && pendingSession) {
+    const isPendingStudent =
+      pendingSession.user.role === 'student' && pendingSession.user.admission_status === 'Pending';
+
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-xl bg-white border border-slate-200 rounded-xl p-8">
           <div className="flex items-center gap-3 text-emerald-700">
             <CheckCircle2 className="w-6 h-6 shrink-0" />
-            <h1 className="text-2xl font-bold text-slate-900">Registration Confirmed</h1>
+            <h1 className="text-2xl font-bold text-slate-900">
+              {isPendingStudent
+                ? 'Registration Submitted — Awaiting Admin Confirmation'
+                : 'Registration Confirmed'}
+            </h1>
           </div>
           <p className="mt-3 text-sm text-slate-600 leading-relaxed">
             Welcome,{' '}
-            <span className="font-semibold text-slate-900">{pendingSession.user.full_name}</span>.
-            Your account has been created and saved securely to the school database. Your personal
-            information is protected and used strictly within the school management portal.
+            <span className="font-semibold text-slate-900">{pendingSession.user.full_name}</span>.{' '}
+            {isPendingStudent
+              ? 'Your student registration and entry marks have been recorded. An Administrator will review and confirm your registration before your Official Admission Letter and academic portals are unlocked.'
+              : 'Your account has been created and saved securely to the school database. Your personal information is protected and used strictly within the school management portal.'}
           </p>
 
           <dl className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4 border-y border-slate-100 py-4 text-sm">
@@ -151,9 +175,22 @@ export const AuthView: React.FC<AuthViewProps> = ({
             <div>
               <dt className="text-xs text-slate-500">Class / Dept</dt>
               <dd className="mt-1 font-semibold text-slate-900">
-                {pendingSession.user.class_name}
+                {pendingSession.user.class_name} · {pendingSession.user.academic_year}
               </dd>
             </div>
+            {pendingSession.user.role === 'student' && (
+              <div>
+                <dt className="text-xs text-slate-500">Submitted Entry Marks</dt>
+                <dd className="mt-1 font-mono font-semibold text-slate-900 tabular-nums">
+                  {pendingSession.user.entry_marks !== null
+                    ? `${pendingSession.user.entry_marks}%`
+                    : '—'}{' '}
+                  <span className="font-sans text-xs font-medium text-amber-700">
+                    ({pendingSession.user.admission_status})
+                  </span>
+                </dd>
+              </div>
+            )}
             {pendingSession.user.phone && (
               <div>
                 <dt className="text-xs text-slate-500">Phone Number</dt>
@@ -165,21 +202,31 @@ export const AuthView: React.FC<AuthViewProps> = ({
           </dl>
 
           <div className="mt-6">
-            <h2 className="text-sm font-semibold text-slate-900">What you can do next</h2>
-            <ul className="mt-2.5 space-y-1.5 text-sm text-slate-600">
-              <li>· Access course notes, interactive quizzes, and examination papers</li>
-              <li>· Track academic results, division standings, and attendance reports</li>
-              <li>· Manage school resources according to your assigned role</li>
-            </ul>
+            <h2 className="text-sm font-semibold text-slate-900">What happens next</h2>
+            {isPendingStudent ? (
+              <ul className="mt-2.5 space-y-1.5 text-sm text-slate-600">
+                <li>· School Administration reviews your submitted entry marks and student record</li>
+                <li>· Once confirmed by the Admin, your Official Admission Letter is issued automatically</li>
+                <li>· Course notes, quizzes, exams, results, and class timetables unlock immediately upon confirmation</li>
+              </ul>
+            ) : (
+              <ul className="mt-2.5 space-y-1.5 text-sm text-slate-600">
+                <li>· Access course notes, interactive quizzes, and examination papers</li>
+                <li>· Track academic results, division standings, and attendance reports</li>
+                <li>· Manage school resources according to your assigned role</li>
+              </ul>
+            )}
           </div>
 
           <div className="mt-8 flex items-center gap-4">
             <button
               type="button"
-              onClick={() => onAuthComplete(pendingSession.user, pendingSession.token, true)}
+              onClick={() =>
+                onAuthComplete(pendingSession.user, pendingSession.token, !isPendingStudent)
+              }
               className="px-5 py-2.5 text-sm font-semibold text-white bg-[#0F2D52] rounded-lg hover:bg-[#1A3F6E] transition-colors cursor-pointer"
             >
-              Get Started — Open Workspace
+              {isPendingStudent ? 'Check Admission Status' : 'Get Started — Open Workspace'}
             </button>
           </div>
         </div>
@@ -344,8 +391,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
               <div>
                 <h1 className="text-xl font-bold text-slate-900">Create your account</h1>
                 <p className="mt-1 text-xs text-slate-500">
-                  Register as a Student, Teacher, or Headteacher (only one Headteacher account is
-                  allowed). Passwords require at least 8 characters with letters and numbers.
+                  Register as a Student, Teacher, Director of Studies (DOS), or Headteacher (only
+                  one Headteacher account is allowed). Passwords require at least 8 characters with
+                  letters and numbers.
                 </p>
               </div>
 
@@ -362,8 +410,20 @@ export const AuthView: React.FC<AuthViewProps> = ({
                       setRole(nextRole);
                       setError(null);
                       if (nextRole === 'headteacher') setClassName('Administration');
-                      else if (nextRole === 'teacher' && className === 'Senior 5') setClassName('Sciences Dept');
-                      else if (nextRole === 'student' && (className === 'Administration' || className === 'Sciences Dept')) {
+                      else if (nextRole === 'dos') setClassName('Academic Office');
+                      else if (
+                        nextRole === 'teacher' &&
+                        (className === 'Senior 5' ||
+                          className === 'Administration' ||
+                          className === 'Academic Office')
+                      ) {
+                        setClassName('Sciences Dept');
+                      } else if (
+                        nextRole === 'student' &&
+                        (className === 'Administration' ||
+                          className === 'Sciences Dept' ||
+                          className === 'Academic Office')
+                      ) {
                         setClassName('Senior 5');
                       }
                     }}
@@ -371,6 +431,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   >
                     <option value="student">Student</option>
                     <option value="teacher">Teacher (phone required)</option>
+                    <option value="dos">Director of Studies (DOS)</option>
                     <option value="headteacher">
                       {summary?.headteacherExists ? 'Headteacher (Already Exists)' : 'Headteacher'}
                     </option>
@@ -384,12 +445,21 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   <input
                     id="reg-class"
                     type="text"
+                    list={role === 'student' ? 'reg-senior-classes' : undefined}
                     required
                     value={className}
                     onChange={(e) => setClassName(e.target.value)}
                     placeholder="Senior 5"
                     className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2D52]/20 focus:border-[#0F2D52]"
                   />
+                  <datalist id="reg-senior-classes">
+                    <option value="Senior 1" />
+                    <option value="Senior 2" />
+                    <option value="Senior 3" />
+                    <option value="Senior 4" />
+                    <option value="Senior 5" />
+                    <option value="Senior 6" />
+                  </datalist>
                 </div>
 
                 {role === 'headteacher' && summary?.headteacherExists && (
@@ -433,6 +503,33 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2D52]/20 focus:border-[#0F2D52]"
                   />
                 </div>
+
+                {role === 'student' && (
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="reg-entry-marks"
+                      className="block text-xs font-medium text-slate-700 mb-1.5"
+                    >
+                      Prior / Entry Marks (%) <span className="text-red-700">*</span>
+                    </label>
+                    <input
+                      id="reg-entry-marks"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.1"
+                      required
+                      value={entryMarks}
+                      onChange={(e) => setEntryMarks(e.target.value)}
+                      placeholder="e.g. 76.5"
+                      className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2D52]/20 focus:border-[#0F2D52]"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Required for new student applications. The Administrator reviews your marks to
+                      confirm registration and issue your Official Admission Letter.
+                    </p>
+                  </div>
+                )}
 
                 {role === 'teacher' && (
                   <div className="sm:col-span-2">

@@ -1,19 +1,42 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   BookOpen,
+  CalendarClock,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Download,
   Eye,
   FileText,
   GraduationCap,
+  RefreshCw,
   Search,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import { apiRequest, downloadAuthenticatedFile, toCsv, triggerTextDownload } from '../lib/api';
-import type { ExamItem, NoteItem, QuizItem, ResultItem, User } from '../types';
+import type {
+  DayOfWeek,
+  ExamItem,
+  NoteItem,
+  QuizItem,
+  ResultItem,
+  StudentAdmissionState,
+  StudentPromotionLog,
+  StudySystemSettings,
+  TimetableEntry,
+  User,
+} from '../types';
 
-export type StudentSection = 'overview' | 'notes' | 'quizzes' | 'exams' | 'results';
+export type StudentSection =
+  | 'overview'
+  | 'notes'
+  | 'quizzes'
+  | 'exams'
+  | 'results'
+  | 'timetable'
+  | 'admission';
 
 interface StudentPortalProps {
   user: User;
@@ -21,6 +44,33 @@ interface StudentPortalProps {
   section: StudentSection;
   onChangeSection: (section: StudentSection) => void;
   directory: User[];
+  onSessionRefresh?: (updatedUser: User, newToken: string) => void;
+}
+
+const SENIOR_CLASSES = [
+  'Senior 1',
+  'Senior 2',
+  'Senior 3',
+  'Senior 4',
+  'Senior 5',
+  'Senior 6',
+];
+
+const WEEKDAYS: DayOfWeek[] = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+function getNextSeniorClass(currentClass: string): string {
+  const m = currentClass.trim().match(/^(?:senior|s)\s*([1-6])$/i);
+  if (!m) return 'Senior 6';
+  const num = Number(m[1]);
+  if (num >= 6) return 'Senior 6';
+  return `Senior ${num + 1}`;
 }
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({
@@ -29,15 +79,28 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   section,
   onChangeSection,
   directory,
+  onSessionRefresh,
 }) => {
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [quizzes, setQuizzes] = useState<QuizItem[]>([]);
   const [exams, setExams] = useState<ExamItem[]>([]);
   const [results, setResults] = useState<ResultItem[]>([]);
+  const [timetables, setTimetables] = useState<TimetableEntry[]>([]);
+  const [studySettings, setStudySettings] = useState<StudySystemSettings | null>(null);
+  const [admissionState, setAdmissionState] = useState<StudentAdmissionState | null>(null);
+  const [timetableDayFilter, setTimetableDayFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
+
+  // Annual promotion form state (never prefill entered marks)
+  const [annualTargetYear, setAnnualTargetYear] = useState('');
+  const [annualTargetClass, setAnnualTargetClass] = useState('Senior 6');
+  const [annualEnteredMarks, setAnnualEnteredMarks] = useState('');
+  const [annualSubmitting, setAnnualSubmitting] = useState(false);
+  const [annualError, setAnnualError] = useState<string | null>(null);
+  const [annualFeedback, setAnnualFeedback] = useState<string | null>(null);
 
   // For non-student viewers (Admin/Teacher/Headteacher) inspecting results
   const studentList = useMemo(
@@ -77,18 +140,53 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     setLoading(true);
     setError(null);
     try {
+      const admissionUrl =
+        user.role === 'student'
+          ? '/api/student/admission'
+          : `/api/student/admission?studentId=${targetStudentId}`;
+      const [admissionRes, settingsRes] = await Promise.all([
+        apiRequest<StudentAdmissionState>(admissionUrl, { token }),
+        apiRequest<{ settings: StudySystemSettings }>('/api/study-settings', { token }),
+      ]);
+      setAdmissionState(admissionRes);
+      setStudySettings(settingsRes.settings);
+
+      const currentYearNum = Number(admissionRes.student.academic_year || '2026');
+      const policyYear = admissionRes.policy.academic_year;
+      setAnnualTargetYear((prev) => {
+        if (prev) return prev;
+        if (policyYear && policyYear !== admissionRes.student.academic_year) return policyYear;
+        return Number.isInteger(currentYearNum) ? String(currentYearNum + 1) : '2027';
+      });
+      setAnnualTargetClass((prev) =>
+        prev === 'Senior 6' && admissionRes.student.class_name !== 'Senior 5'
+          ? getNextSeniorClass(admissionRes.student.class_name)
+          : getNextSeniorClass(admissionRes.student.class_name)
+      );
+
+      if (user.role === 'student' && admissionRes.student.admission_status !== 'Approved') {
+        setNotes([]);
+        setQuizzes([]);
+        setExams([]);
+        setResults([]);
+        setTimetables([]);
+        return;
+      }
+
       const resultsUrl =
         user.role === 'student' ? '/api/results' : `/api/results?studentId=${targetStudentId}`;
-      const [notesRes, quizzesRes, examsRes, resultsRes] = await Promise.all([
+      const [notesRes, quizzesRes, examsRes, resultsRes, ttRes] = await Promise.all([
         apiRequest<{ notes: NoteItem[] }>('/api/notes', { token }),
         apiRequest<{ quizzes: QuizItem[] }>('/api/quizzes', { token }),
         apiRequest<{ exams: ExamItem[] }>('/api/exams', { token }),
         apiRequest<{ results: ResultItem[] }>(resultsUrl, { token }),
+        apiRequest<{ timetables: TimetableEntry[] }>('/api/timetables', { token }),
       ]);
       setNotes(notesRes.notes);
       setQuizzes(quizzesRes.quizzes);
       setExams(examsRes.exams);
       setResults(resultsRes.results);
+      setTimetables(ttRes.timetables);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load portal data.');
     } finally {
@@ -174,9 +272,86 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }, [results]);
 
   const viewedStudent = useMemo(() => {
-    if (user.role === 'student') return user;
-    return studentList.find((s) => s.id === selectedStudentId) ?? user;
-  }, [user, studentList, selectedStudentId]);
+    if (user.role === 'student') return admissionState?.student ?? user;
+    return admissionState?.student ?? studentList.find((s) => s.id === selectedStudentId) ?? user;
+  }, [user, admissionState, studentList, selectedStudentId]);
+
+  const isPendingOrRejectedStudent =
+    user.role === 'student' && viewedStudent.admission_status !== 'Approved';
+
+  async function handleAnnualPromotionSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAnnualError(null);
+    setAnnualFeedback(null);
+    setAnnualSubmitting(true);
+    try {
+      const res = await apiRequest<{
+        user: User;
+        token: string;
+        log: StudentPromotionLog;
+        message: string;
+      }>('/api/student/annual-update', {
+        method: 'POST',
+        token,
+        body: {
+          target_academic_year: annualTargetYear,
+          target_class: annualTargetClass,
+          entered_marks: Number(annualEnteredMarks),
+        },
+      });
+      setAnnualFeedback(res.message);
+      setAnnualEnteredMarks('');
+      onSessionRefresh?.(res.user, res.token);
+      await loadStudentData(res.user.id);
+    } catch (err) {
+      setAnnualError(err instanceof Error ? err.message : 'Annual promotion verification failed.');
+      await loadStudentData(selectedStudentId);
+    } finally {
+      setAnnualSubmitting(false);
+    }
+  }
+
+  function downloadAdmissionLetter() {
+    const letterCode =
+      viewedStudent.admission_letter_code ||
+      `ADM-${viewedStudent.academic_year}-${viewedStudent.student_code}`;
+    const issueDate = viewedStudent.approved_at
+      ? viewedStudent.approved_at.slice(0, 10)
+      : viewedStudent.created_at.slice(0, 10);
+    const content = [
+      'OFFICIAL STUDENT ADMISSION LETTER',
+      '=================================',
+      `Reference Code: ${letterCode}`,
+      `Date Issued:    ${issueDate}`,
+      '',
+      `Student Name:   ${viewedStudent.full_name}`,
+      `Student ID:     ${viewedStudent.student_code}`,
+      `Email Address:  ${viewedStudent.email}`,
+      `Admitted Class: ${viewedStudent.class_name}`,
+      `Academic Year:  ${viewedStudent.academic_year}`,
+      `Entry Marks:    ${viewedStudent.entry_marks !== null ? `${viewedStudent.entry_marks}%` : 'Verified'}`,
+      `Confirmed By:   ${viewedStudent.approved_by || 'School Administration'}`,
+      '',
+      'Dear ' + viewedStudent.full_name + ',',
+      '',
+      `We are pleased to inform you that your registration to ${viewedStudent.class_name} for the ${viewedStudent.academic_year} academic year has been officially confirmed by School Administration.`,
+      viewedStudent.admission_remarks ? `Remarks: ${viewedStudent.admission_remarks}` : '',
+      '',
+      'You now have full access to course notes, quizzes, examinations, results transcripts, and class timetables inside the School Management portal.',
+      '',
+      'Authorized by:',
+      `${viewedStudent.approved_by || 'School Administration'}`,
+      'Office of Admissions & Academic Registry',
+    ]
+      .filter((line) => line !== undefined)
+      .join('\n');
+
+    triggerTextDownload(
+      content,
+      `${viewedStudent.student_code}_Admission_Letter.txt`,
+      'text/plain;charset=utf-8'
+    );
+  }
 
   async function handleQuizSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -222,6 +397,42 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     triggerTextDownload(csv, `${viewedStudent.student_code}_results.csv`, 'text/csv;charset=utf-8');
   }
 
+  const visibleTimetable = useMemo(() => {
+    const targetClass =
+      user.role === 'student'
+        ? user.class_name.trim().toLowerCase()
+        : viewedStudent.class_name.trim().toLowerCase();
+    return timetables.filter((item) => {
+      if (item.status !== 'Published') return false;
+      if (user.role !== 'student' && item.class_name.trim().toLowerCase() !== targetClass) {
+        return false;
+      }
+      if (timetableDayFilter !== 'ALL' && item.day_of_week !== timetableDayFilter) return false;
+      return true;
+    });
+  }, [timetables, user.role, user.class_name, viewedStudent.class_name, timetableDayFilter]);
+
+  function exportClassTimetableCsv() {
+    const csv = toCsv(
+      ['Day', 'Start', 'End', 'Subject', 'Teacher', 'Class', 'Room', 'Term'],
+      visibleTimetable.map((item) => [
+        item.day_of_week,
+        item.start_time,
+        item.end_time,
+        item.subject_name,
+        item.teacher_name,
+        item.class_name,
+        item.room,
+        item.academic_term,
+      ])
+    );
+    triggerTextDownload(
+      csv,
+      `${viewedStudent.class_name.replace(/\s+/g, '_')}_timetable.csv`,
+      'text/csv;charset=utf-8'
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Section Tabs */}
@@ -230,10 +441,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           {(
             [
               ['overview', 'Dashboard'],
+              ['admission', 'Admission & Renewal'],
               ['notes', 'Notes'],
               ['quizzes', 'Quizzes'],
               ['exams', 'Exams'],
               ['results', 'Results'],
+              ['timetable', 'Timetable'],
             ] as Array<[StudentSection, string]>
           ).map(([key, label]) => (
             <button
@@ -296,13 +509,104 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           {/* OVERVIEW (student.html) */}
           {section === 'overview' && (
             <div className="space-y-8">
-              <div>
-                <h1 className="text-2xl font-bold text-slate-900">Student Dashboard</h1>
-                <p className="mt-1 text-sm text-slate-500">
-                  {viewedStudent.full_name} · {viewedStudent.student_code} ·{' '}
-                  {viewedStudent.class_name}
-                </p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl font-bold text-slate-900">Student Dashboard</h1>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {viewedStudent.full_name} · {viewedStudent.student_code} ·{' '}
+                    {viewedStudent.class_name}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onChangeSection('admission')}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F2D52] rounded-lg hover:bg-[#1A3F6E] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Award className="w-4 h-4" />
+                    {isPendingOrRejectedStudent ? 'Admission Status' : 'Admission & Annual Update'}
+                  </button>
+                  {!isPendingOrRejectedStudent && (
+                    <button
+                      type="button"
+                      onClick={() => onChangeSection('timetable')}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer w-fit whitespace-nowrap shrink-0"
+                    >
+                      <CalendarClock className="w-4 h-4 text-[#0F2D52]" />
+                      Class Timetable ({visibleTimetable.length})
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {isPendingOrRejectedStudent && (
+                <div className="bg-white border border-amber-300 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 text-amber-800">
+                      <Clock className="w-4 h-4 shrink-0" />
+                      <h2 className="text-sm font-semibold">
+                        {viewedStudent.admission_status === 'Rejected'
+                          ? 'Student Registration Declined'
+                          : 'Registration Pending Administrator Confirmation'}
+                      </h2>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {viewedStudent.admission_status === 'Rejected'
+                        ? viewedStudent.admission_remarks ||
+                          'Your registration was declined by the Administrator.'
+                        : `Your registration with entry marks (${
+                            viewedStudent.entry_marks !== null
+                              ? `${viewedStudent.entry_marks}%`
+                              : 'submitted'
+                          }) for ${viewedStudent.class_name} (${
+                            viewedStudent.academic_year
+                          }) is awaiting confirmation by the School Administrator. Once confirmed, your Official Admission Letter and academic portals will unlock automatically.`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => loadStudentData(selectedStudentId)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Refresh Status
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeSection('admission')}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#0F2D52] rounded-lg hover:bg-[#1A3F6E] cursor-pointer whitespace-nowrap"
+                    >
+                      Open Admission Details
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {studySettings && (
+                <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-slate-600 space-y-1">
+                    <p>
+                      <span className="font-semibold text-slate-900">
+                        Academic Schedule · {studySettings.academic_year} {studySettings.current_term}
+                      </span>{' '}
+                      · Mode:{' '}
+                      <span className="font-semibold text-[#0F2D52]">{studySettings.study_mode}</span>{' '}
+                      · Pass Mark:{' '}
+                      <span className="font-mono tabular-nums">{studySettings.pass_mark_percent}%</span>
+                    </p>
+                    {studySettings.dos_directive && (
+                      <p className="text-slate-700">
+                        <span className="font-semibold text-slate-900">Notice from DOS:</span>{' '}
+                        {studySettings.dos_directive}
+                      </p>
+                    )}
+                  </div>
+                  <span className="text-xs font-mono text-slate-500 whitespace-nowrap shrink-0 tabular-nums">
+                    Study Hours: {studySettings.daily_start_time}–{studySettings.daily_end_time}
+                  </span>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
                 <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
@@ -527,6 +831,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 </p>
               </div>
 
+              {studySettings && !studySettings.allow_online_quiz_submissions && (
+                <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                  Online quiz submissions are currently paused by the Director of Studies (Study Mode:{' '}
+                  <span className="font-semibold">{studySettings.study_mode}</span>). You can still
+                  download printable quiz sheets below.
+                </div>
+              )}
+
               {filteredQuizzes.length === 0 ? (
                 <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
                   No quizzes match your filter criteria.
@@ -554,12 +866,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         {quiz.questions.length > 0 && (
                           <button
                             type="button"
+                            disabled={studySettings ? !studySettings.allow_online_quiz_submissions : false}
                             onClick={() => {
                               setActiveQuiz(quiz);
                               setQuizAnswers({});
                               setQuizOutcome(null);
                             }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F2D52] rounded-lg hover:bg-[#1A3F6E] transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F2D52] rounded-lg hover:bg-[#1A3F6E] disabled:opacity-50 transition-colors cursor-pointer"
                           >
                             <ClipboardCheck className="w-3.5 h-3.5" />
                             Take Quiz Online
@@ -809,6 +1122,442 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* CLASS TIMETABLE (Prepared by DOS) */}
+          {section === 'timetable' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl font-bold text-slate-900">
+                    Class Timetable · {viewedStudent.class_name}
+                  </h1>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Published weekly study schedule issued by the Director of Studies.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    value={timetableDayFilter}
+                    onChange={(e) => setTimetableDayFilter(e.target.value)}
+                    aria-label="Filter class timetable by day"
+                    className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                  >
+                    <option value="ALL">All Days (Mon–Sat)</option>
+                    {WEEKDAYS.map((day) => (
+                      <option key={day} value={day}>
+                        {day}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    disabled={visibleTimetable.length === 0}
+                    onClick={exportClassTimetableCsv}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export CSV
+                  </button>
+                </div>
+              </div>
+
+              {visibleTimetable.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
+                  No published class timetable periods are available for {viewedStudent.class_name}{' '}
+                  yet.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {WEEKDAYS.filter(
+                    (day) => timetableDayFilter === 'ALL' || day === timetableDayFilter
+                  ).map((day) => {
+                    const daySlots = visibleTimetable.filter((e) => e.day_of_week === day);
+                    if (daySlots.length === 0) return null;
+                    return (
+                      <div
+                        key={day}
+                        className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+                      >
+                        <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                          <h2 className="text-sm font-semibold text-slate-900">{day}</h2>
+                          <span className="text-xs font-mono text-slate-500 tabular-nums">
+                            {daySlots.length} {daySlots.length === 1 ? 'period' : 'periods'}
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm">
+                            <thead className="text-xs text-slate-500 border-b border-slate-100">
+                              <tr>
+                                <th className="text-left font-medium px-5 py-2.5">Time</th>
+                                <th className="text-left font-medium px-5 py-2.5">Subject</th>
+                                <th className="text-left font-medium px-5 py-2.5">Teacher</th>
+                                <th className="text-left font-medium px-5 py-2.5">Room &amp; Notes</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {daySlots.map((slot) => (
+                                <tr key={slot.id} className="hover:bg-slate-50/70">
+                                  <td className="px-5 py-3 font-mono text-xs text-slate-900 whitespace-nowrap tabular-nums">
+                                    {slot.start_time} – {slot.end_time}
+                                  </td>
+                                  <td className="px-5 py-3 font-semibold text-slate-900">
+                                    {slot.subject_name}
+                                  </td>
+                                  <td className="px-5 py-3 text-slate-700">{slot.teacher_name}</td>
+                                  <td className="px-5 py-3 text-xs text-slate-600">
+                                    <span className="font-medium text-slate-800">{slot.room}</span>
+                                    {slot.notes ? ` · ${slot.notes}` : ''}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ADMISSION LETTER & ANNUAL ACCOUNT PROMOTION */}
+          {section === 'admission' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl font-bold text-slate-900">
+                    Admission Letter &amp; Annual Account Update
+                  </h1>
+                  <p className="mt-1 text-sm text-slate-500">
+                    View your official registration confirmation, download your Admission Letter, or
+                    promote your account to the next academic year by verifying your marks.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadStudentData(selectedStudentId)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer w-fit whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Refresh Status
+                </button>
+              </div>
+
+              {/* Registration Status & Official Admission Letter */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">
+                      Office of Admissions &amp; Academic Registry
+                    </p>
+                    <h2 className="mt-1 text-lg font-bold text-slate-900">
+                      {viewedStudent.admission_status === 'Approved'
+                        ? 'Official Student Admission Letter'
+                        : viewedStudent.admission_status === 'Rejected'
+                        ? 'Student Registration Status — Declined'
+                        : 'Student Registration Status — Pending Confirmation'}
+                    </h2>
+                  </div>
+
+                  <span
+                    className={`text-xs font-semibold ${
+                      viewedStudent.admission_status === 'Approved'
+                        ? 'text-emerald-700'
+                        : viewedStudent.admission_status === 'Rejected'
+                        ? 'text-red-700'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    Status: {viewedStudent.admission_status}
+                  </span>
+                </div>
+
+                <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 text-sm">
+                  <div>
+                    <dt className="text-xs text-slate-500">Student Name &amp; ID</dt>
+                    <dd className="mt-1 font-semibold text-slate-900">
+                      {viewedStudent.full_name}
+                    </dd>
+                    <dd className="text-xs font-mono text-slate-500">
+                      {viewedStudent.student_code}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Current Class &amp; Academic Year</dt>
+                    <dd className="mt-1 font-semibold text-slate-900">
+                      {viewedStudent.class_name} ·{' '}
+                      <span className="font-mono">{viewedStudent.academic_year}</span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Entry Marks Submitted</dt>
+                    <dd className="mt-1 font-mono font-semibold text-slate-900 tabular-nums">
+                      {viewedStudent.entry_marks !== null
+                        ? `${viewedStudent.entry_marks}%`
+                        : 'Admin Registered'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Admission Reference</dt>
+                    <dd className="mt-1 font-mono font-semibold text-[#0F2D52]">
+                      {viewedStudent.admission_letter_code || 'Pending Issuance'}
+                    </dd>
+                  </div>
+                </dl>
+
+                {viewedStudent.admission_status === 'Approved' ? (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-xs font-mono text-slate-600">
+                        Ref: {viewedStudent.admission_letter_code} · Issued{' '}
+                        {viewedStudent.approved_at
+                          ? viewedStudent.approved_at.slice(0, 10)
+                          : viewedStudent.created_at.slice(0, 10)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={downloadAdmissionLetter}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Download Admission Letter
+                      </button>
+                    </div>
+                    <p className="text-sm text-slate-700 leading-relaxed">
+                      Dear <span className="font-semibold text-slate-900">{viewedStudent.full_name}</span>,
+                      this official letter certifies that your registration for{' '}
+                      <span className="font-semibold text-slate-900">{viewedStudent.class_name}</span>{' '}
+                      in Academic Year{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {viewedStudent.academic_year}
+                      </span>{' '}
+                      has been verified and confirmed by{' '}
+                      <span className="font-semibold text-slate-900">
+                        {viewedStudent.approved_by || 'School Administration'}
+                      </span>
+                      . You are granted full access to academic notes, quizzes, examinations, grades,
+                      and published class timetables.
+                    </p>
+                    {viewedStudent.admission_remarks && (
+                      <p className="text-xs text-slate-600">
+                        Administration Remarks: {viewedStudent.admission_remarks}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 text-sm text-amber-900">
+                    {viewedStudent.admission_status === 'Rejected' ? (
+                      <p>
+                        Your registration could not be confirmed at this time.{' '}
+                        {viewedStudent.admission_remarks && (
+                          <span className="font-medium">
+                            Reason: {viewedStudent.admission_remarks}
+                          </span>
+                        )}
+                      </p>
+                    ) : (
+                      <p>
+                        Your application is awaiting review by the School Administrator. Once
+                        confirmed, your Official Admission Letter will appear here with a
+                        downloadable reference code.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Annual Account Update (Year-to-Year Promotion) */}
+              {user.role === 'student' && viewedStudent.admission_status === 'Approved' && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  <form
+                    onSubmit={handleAnnualPromotionSubmit}
+                    className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4 h-fit"
+                  >
+                    <div>
+                      <h2 className="text-base font-semibold text-slate-900">
+                        Annual Account Update (Year Promotion)
+                      </h2>
+                      <p className="mt-1 text-xs text-slate-500 leading-relaxed">
+                        Update your account from one academic year to the next. Enter your official
+                        marks; the system verifies them against the database and administration
+                        promotion threshold.
+                      </p>
+                    </div>
+
+                    {admissionState && (
+                      <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
+                        <p>
+                          Current Account:{' '}
+                          <span className="font-semibold text-slate-900">
+                            {viewedStudent.class_name} ({viewedStudent.academic_year})
+                          </span>
+                        </p>
+                        <p>
+                          Required Promotion Marks ({annualTargetClass}):{' '}
+                          <span className="font-mono font-semibold text-[#0F2D52] tabular-nums">
+                            {admissionState.policy.class_thresholds[annualTargetClass] ??
+                              admissionState.policy.min_promotion_marks}
+                            %
+                          </span>
+                        </p>
+                        <p>
+                          Assessments Recorded in Database:{' '}
+                          <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                            {admissionState.dbMarksSummary.assessments}
+                          </span>
+                        </p>
+                      </div>
+                    )}
+
+                    {annualFeedback && (
+                      <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{annualFeedback}</span>
+                      </div>
+                    )}
+
+                    {annualError && (
+                      <div
+                        role="alert"
+                        className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2"
+                      >
+                        <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                        <span>{annualError}</span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="annual-target-year"
+                          className="block text-xs font-medium text-slate-700 mb-1"
+                        >
+                          New Academic Year
+                        </label>
+                        <input
+                          id="annual-target-year"
+                          type="text"
+                          required
+                          value={annualTargetYear}
+                          onChange={(e) => setAnnualTargetYear(e.target.value)}
+                          placeholder="e.g. 2027"
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="annual-target-class"
+                          className="block text-xs font-medium text-slate-700 mb-1"
+                        >
+                          Next Class
+                        </label>
+                        <select
+                          id="annual-target-class"
+                          value={annualTargetClass}
+                          onChange={(e) => setAnnualTargetClass(e.target.value)}
+                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                        >
+                          {SENIOR_CLASSES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="annual-entered-marks"
+                        className="block text-xs font-medium text-slate-700 mb-1"
+                      >
+                        Enter Your Official Marks (%)
+                      </label>
+                      <input
+                        id="annual-entered-marks"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="0.1"
+                        required
+                        value={annualEnteredMarks}
+                        onChange={(e) => setAnnualEnteredMarks(e.target.value)}
+                        placeholder="Enter percentage from your transcript"
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={
+                        annualSubmitting ||
+                        (admissionState ? !admissionState.policy.allow_student_annual_update : false)
+                      }
+                      className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#0F2D52] rounded-lg hover:bg-[#1A3F6E] disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      {annualSubmitting
+                        ? 'Verifying Marks...'
+                        : 'Verify Marks & Promote Account'}
+                    </button>
+                  </form>
+
+                  <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="px-6 py-4 border-b border-slate-200">
+                      <h2 className="text-base font-semibold text-slate-900">
+                        Annual Promotion Verification History (
+                        {admissionState?.promotionLogs.length ?? 0})
+                      </h2>
+                    </div>
+                    {!admissionState || admissionState.promotionLogs.length === 0 ? (
+                      <div className="p-8 text-center text-sm text-slate-500">
+                        No annual account update attempts recorded yet.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                            <tr>
+                              <th className="text-left font-medium px-5 py-3">Transition</th>
+                              <th className="text-right font-medium px-5 py-3">Entered</th>
+                              <th className="text-right font-medium px-5 py-3">Required</th>
+                              <th className="text-left font-medium px-5 py-3">Outcome</th>
+                              <th className="text-left font-medium px-5 py-3">Details</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {admissionState.promotionLogs.map((log) => (
+                              <tr key={log.id} className="hover:bg-slate-50/70">
+                                <td className="px-5 py-3 text-xs text-slate-700 whitespace-nowrap">
+                                  {log.from_class} ({log.from_year}) → {log.to_class} ({log.to_year})
+                                </td>
+                                <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-900">
+                                  {log.entered_marks}%
+                                </td>
+                                <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-600">
+                                  {log.required_marks}%
+                                </td>
+                                <td
+                                  className={`px-5 py-3 text-xs font-semibold whitespace-nowrap ${
+                                    log.outcome === 'Promoted' ? 'text-emerald-700' : 'text-red-700'
+                                  }`}
+                                >
+                                  {log.outcome}
+                                </td>
+                                <td className="px-5 py-3 text-xs text-slate-600">{log.reason}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </>

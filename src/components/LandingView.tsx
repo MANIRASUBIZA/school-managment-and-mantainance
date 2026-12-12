@@ -5,9 +5,14 @@ import type { PublicSummary } from '../types';
 interface LandingViewProps {
   summary: PublicSummary | null;
   onNavigateAuth: (mode: 'login' | 'register' | 'claim-admin') => void;
+  onOpenReportSite: () => void;
 }
 
-export const LandingView: React.FC<LandingViewProps> = ({ summary, onNavigateAuth }) => {
+export const LandingView: React.FC<LandingViewProps> = ({
+  summary,
+  onNavigateAuth,
+  onOpenReportSite,
+}) => {
   const counts = summary?.counts;
 
   return (
@@ -41,6 +46,13 @@ export const LandingView: React.FC<LandingViewProps> = ({ summary, onNavigateAut
             >
               Academics
             </a>
+            <button
+              type="button"
+              onClick={onOpenReportSite}
+              className="hover:text-[#0F2D52] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Report Site
+            </button>
             <a
               href="#getting-started"
               className="hover:text-[#0F2D52] transition-colors whitespace-nowrap shrink-0"
@@ -67,7 +79,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ summary, onNavigateAut
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
             <div className="lg:col-span-7 flex flex-col justify-center">
               <p className="text-sm font-medium text-slate-500 mb-3">
-                Unified Academic Portal · Student, Teacher, Headteacher &amp; Admin
+                Unified Academic Portal · Student, Teacher, DOS, Headteacher &amp; Admin
               </p>
               <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-slate-900 leading-[1.12] max-w-2xl">
                 School Management in one unified workspace.
@@ -96,6 +108,14 @@ export const LandingView: React.FC<LandingViewProps> = ({ summary, onNavigateAut
                 >
                   {summary?.adminClaimRequired ? 'Set Up Admin Account' : 'Sign In to Portal'}
                 </button>
+                <button
+                  type="button"
+                  onClick={onOpenReportSite}
+                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-[#0F2D52] bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <FileBarChart className="w-4 h-4" />
+                  End-of-Term Report Site
+                </button>
               </div>
             </div>
 
@@ -120,6 +140,12 @@ export const LandingView: React.FC<LandingViewProps> = ({ summary, onNavigateAut
                     <dt className="text-slate-600">Active Faculty</dt>
                     <dd className="font-mono font-semibold text-slate-900 tabular-nums">
                       {counts ? counts.teachers : '—'}
+                    </dd>
+                  </div>
+                  <div className="py-3 flex items-center justify-between text-sm">
+                    <dt className="text-slate-600">Directors of Studies (DOS)</dt>
+                    <dd className="font-mono font-semibold text-slate-900 tabular-nums">
+                      {counts ? counts.dos : '—'}
                     </dd>
                   </div>
                   <div className="py-3 flex items-center justify-between text-sm">
@@ -189,76 +215,90 @@ export const LandingView: React.FC<LandingViewProps> = ({ summary, onNavigateAut
           <div className="max-w-6xl mx-auto px-6 py-16">
             <div className="max-w-2xl">
               <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-                Four dedicated workspaces, connected by one database
+                Five dedicated workspaces, connected by one database
               </h2>
               <p className="mt-2 text-sm text-slate-600">
-                Every workflow from uploading course notes to backing up school records shares live
-                relational tables.
+                Every workflow from teacher timetables and study system rules to emergency
+                headteacher handover shares live relational tables.
               </p>
             </div>
 
-            <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="p-6 border border-slate-200 rounded-xl bg-[#F8FAFC]">
+            <div className="mt-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-6">
+              <div className="lg:col-span-3 p-6 border border-slate-200 rounded-xl bg-[#F8FAFC]">
                 <div className="flex items-center gap-3 text-[#0F2D52]">
                   <BookOpen className="w-5 h-5" />
                   <h3 className="text-base font-semibold text-slate-900">01. Student Portal</h3>
                 </div>
                 <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-                  Browse and download class notes, complete interactive multiple-choice quizzes with
-                  instant grading, download examination papers, and inspect overall division
-                  transcripts.
+                  Browse and download class notes, view published class timetables, complete
+                  interactive multiple-choice quizzes with instant grading, download examination
+                  papers, and inspect overall division transcripts.
                 </p>
                 <p className="mt-4 text-xs text-slate-500">
-                  Notes · Interactive Quizzes · Exam Downloads · Academic Results
+                  Notes · Class Timetable · Interactive Quizzes · Academic Results
                 </p>
               </div>
 
-              <div className="p-6 border border-slate-200 rounded-xl bg-[#F8FAFC]">
+              <div className="lg:col-span-3 p-6 border border-slate-200 rounded-xl bg-[#F8FAFC]">
                 <div className="flex items-center gap-3 text-[#0F2D52]">
                   <Users className="w-5 h-5" />
                   <h3 className="text-base font-semibold text-slate-900">02. Teacher Workspace</h3>
                 </div>
                 <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-                  Upload lecture notes with file attachments, author interactive quizzes and formal
-                  examinations, and record student scores directly into the school gradebook.
-                  Verified phone contact is required during teacher registration.
+                  Dedicated teacher workspace to follow DOS timetables, take Senior class attendance
+                  by subject, upload lecture notes, author quizzes and formal exams, record grades,
+                  and submit term reports to the DOS.
                 </p>
                 <p className="mt-4 text-xs text-slate-500">
-                  Upload Notes · Create Quiz · Create Exam · Gradebook Entry
+                  My Timetable · Class Attendance · Gradebook · Report to DOS
                 </p>
               </div>
 
-              <div className="p-6 border border-slate-200 rounded-xl bg-[#F8FAFC]">
+              <div className="lg:col-span-2 p-6 border border-slate-200 rounded-xl bg-[#F8FAFC]">
+                <div className="flex items-center gap-3 text-[#0F2D52]">
+                  <BookOpen className="w-5 h-5" />
+                  <h3 className="text-base font-semibold text-slate-900">
+                    03. DOS Control Center
+                  </h3>
+                </div>
+                <p className="mt-3 text-sm text-slate-600 leading-relaxed">
+                  Prepare teacher timetables, govern study modes and pass marks, review academic
+                  reports from teachers, and submit compiled reports to the Headteacher.
+                </p>
+                <p className="mt-4 text-xs text-slate-500">
+                  Timetables · Study Control · Teacher &amp; HT Reports
+                </p>
+              </div>
+
+              <div className="lg:col-span-2 p-6 border border-slate-200 rounded-xl bg-[#F8FAFC]">
                 <div className="flex items-center gap-3 text-[#0F2D52]">
                   <FileBarChart className="w-5 h-5" />
                   <h3 className="text-base font-semibold text-slate-900">
-                    03. Headteacher Oversight
+                    04. Headteacher Oversight
                   </h3>
                 </div>
                 <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-                  Reserved for one registered Headteacher. Review school-wide subject pass rates,
-                  monitor faculty publishing and attendance records, and evaluate student division
-                  standings in real time.
+                  Reserved for one registered Headteacher. Review school performance and reports
+                  submitted by the DOS, and execute emergency leadership handovers when needed.
                 </p>
                 <p className="mt-4 text-xs text-slate-500">
-                  Single Account · School Performance · Teacher Reports · Student Analytics
+                  Single Account · DOS Reports · Emergency Settings
                 </p>
               </div>
 
-              <div className="p-6 border border-slate-200 rounded-xl bg-[#F8FAFC]">
+              <div className="lg:col-span-2 p-6 border border-slate-200 rounded-xl bg-[#F8FAFC]">
                 <div className="flex items-center gap-3 text-[#0F2D52]">
                   <ShieldCheck className="w-5 h-5" />
                   <h3 className="text-base font-semibold text-slate-900">
-                    04. Administrator Console
+                    05. Administrator Console
                   </h3>
                 </div>
                 <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-                  Reserved for one Administrator. Manage user accounts and role assignments,
-                  configure curriculum subjects, export performance, attendance, and financial CSV
-                  reports, and download complete SQL or JSON database backups.
+                  Reserved for one Administrator. Manage user accounts, configure curriculum
+                  subjects, export school CSV reports, and download full SQLite backups.
                 </p>
                 <p className="mt-4 text-xs text-slate-500">
-                  Single Account · Manage Users · Manage Subjects · SQLite Backup
+                  Single Account · Users &amp; Subjects · SQLite Backup
                 </p>
               </div>
             </div>
@@ -293,17 +333,22 @@ export const LandingView: React.FC<LandingViewProps> = ({ summary, onNavigateAut
                 <li>
                   <span className="font-medium text-slate-900">Students:</span> Register as a
                   Student or sign in, then open <span className="font-medium">Student Portal</span>{' '}
-                  to view notes, take quizzes, download exams, and check results.
+                  to view notes, class timetables, quizzes, exams, and results.
                 </li>
                 <li>
                   <span className="font-medium text-slate-900">Teachers:</span> Register with your
                   phone number, then open <span className="font-medium">Teacher Workspace</span> to
-                  upload notes, publish quizzes and exams, and record student grades.
+                  check your DOS timetable, take class attendance, and publish notes or assessments.
+                </li>
+                <li>
+                  <span className="font-medium text-slate-900">Director of Studies (DOS):</span>{' '}
+                  Prepare conflict-free teacher timetables, set active study modes and pass marks,
+                  and supervise curriculum delivery.
                 </li>
                 <li>
                   <span className="font-medium text-slate-900">Headteacher:</span> Register the
                   single Headteacher account to inspect school, teacher, and student performance
-                  reports.
+                  reports or perform emergency leadership updates.
                 </li>
                 <li>
                   <span className="font-medium text-slate-900">Administrator:</span> Claim the
@@ -320,6 +365,13 @@ export const LandingView: React.FC<LandingViewProps> = ({ summary, onNavigateAut
         <div className="max-w-6xl mx-auto px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <p>&copy; 2026 School Management System · Created by Elie</p>
           <div className="flex items-center gap-6">
+            <button
+              type="button"
+              onClick={onOpenReportSite}
+              className="hover:text-slate-900 transition-colors cursor-pointer"
+            >
+              Student Report Site
+            </button>
             <button
               type="button"
               onClick={() => onNavigateAuth('login')}

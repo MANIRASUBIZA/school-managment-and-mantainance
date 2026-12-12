@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Award,
   BookOpen,
+  CalendarCheck,
+  CalendarClock,
+  ClipboardCheck,
   ClipboardList,
   Compass,
   Database,
@@ -9,16 +13,21 @@ import {
   GraduationCap,
   LogOut,
   Menu,
+  Send,
+  Settings,
   ShieldCheck,
+  Sliders,
   Upload,
   Users,
   X,
 } from 'lucide-react';
 import { AdminPortal, type AdminSection } from './components/AdminPortal';
 import { AuthView } from './components/AuthView';
+import { DosPortal, type DosSection } from './components/DosPortal';
 import { HeadteacherPortal } from './components/HeadteacherPortal';
 import { LandingView } from './components/LandingView';
 import { StudentPortal, type StudentSection } from './components/StudentPortal';
+import { StudentReportSite } from './components/StudentReportSite';
 import { TeacherPortal, type TeacherSection } from './components/TeacherPortal';
 import { apiRequest } from './lib/api';
 import type { PublicSummary, User } from './types';
@@ -26,16 +35,29 @@ import type { PublicSummary, User } from './types';
 type WorkspaceRoute =
   | 'start'
   | 'student-overview'
+  | 'student-admission'
   | 'student-notes'
   | 'student-quizzes'
   | 'student-exams'
   | 'student-results'
+  | 'student-timetable'
   | 'teacher-notes'
   | 'teacher-quiz'
   | 'teacher-exam'
   | 'teacher-gradebook'
+  | 'teacher-attendance'
+  | 'teacher-timetable'
+  | 'teacher-reports'
+  | 'dos-overview'
+  | 'dos-timetable'
+  | 'dos-study-control'
+  | 'dos-supervision'
+  | 'dos-reports'
   | 'headteacher'
+  | 'headteacher-dos-reports'
+  | 'headteacher-settings'
   | 'admin-overview'
+  | 'admin-admissions'
   | 'admin-users'
   | 'admin-subjects'
   | 'admin-reports'
@@ -49,7 +71,15 @@ interface NavEntry {
 
 export function App() {
   const [summary, setSummary] = useState<PublicSummary | null>(null);
-  const [screen, setScreen] = useState<'landing' | 'auth' | 'workspace'>('landing');
+  const [screen, setScreen] = useState<'landing' | 'auth' | 'report-site' | 'workspace'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (window.location.hash === '#report' || params.get('page') === 'report') {
+        return 'report-site';
+      }
+    }
+    return 'landing';
+  });
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register' | 'claim-admin'>('login');
 
   // Session held strictly in React memory (never persisted to localStorage/sessionStorage)
@@ -87,8 +117,10 @@ export function App() {
         return 'admin-overview';
       case 'headteacher':
         return 'headteacher';
+      case 'dos':
+        return 'dos-overview';
       case 'teacher':
-        return 'teacher-notes';
+        return 'teacher-timetable';
       default:
         return 'student-overview';
     }
@@ -111,6 +143,19 @@ export function App() {
     loadSummary();
   }
 
+  if (screen === 'report-site') {
+    return (
+      <StudentReportSite
+        onBackHome={() => setScreen(user && token ? 'workspace' : 'landing')}
+        onNavigateLogin={() => {
+          setAuthInitialMode('login');
+          loadSummary();
+          setScreen('auth');
+        }}
+      />
+    );
+  }
+
   if (screen === 'landing' || !user || !token) {
     if (screen === 'auth') {
       return (
@@ -130,11 +175,18 @@ export function App() {
           loadSummary();
           setScreen('auth');
         }}
+        onOpenReportSite={() => setScreen('report-site')}
       />
     );
   }
 
-  const canAccessTeacher = user.role === 'teacher' || user.role === 'admin' || user.role === 'headteacher';
+  // Strict portal isolation per role:
+  // - Teacher dashboard: no Student portal
+  // - DOS dashboard: no Student or Teacher portal
+  // - Headteacher dashboard: no Student, Teacher, or DOS portal
+  const canAccessStudent = user.role === 'student' || user.role === 'admin';
+  const canAccessTeacher = user.role === 'teacher' || user.role === 'admin';
+  const canAccessDos = user.role === 'dos' || user.role === 'admin';
   const canAccessHeadteacher = user.role === 'headteacher' || user.role === 'admin';
   const canAccessAdmin = user.role === 'admin';
 
@@ -145,26 +197,47 @@ export function App() {
         { route: 'start', label: 'Start Guide', icon: <Compass className="w-4 h-4" /> },
       ],
     },
-    {
+  ];
+
+  if (canAccessStudent) {
+    navGroups.push({
       title: 'Student Portal',
       items: [
         { route: 'student-overview', label: 'Student Dashboard', icon: <GraduationCap className="w-4 h-4" /> },
+        { route: 'student-admission', label: 'Admission & Renewal', icon: <Award className="w-4 h-4" /> },
         { route: 'student-notes', label: 'Notes Portal', icon: <BookOpen className="w-4 h-4" /> },
         { route: 'student-quizzes', label: 'Quiz Portal', icon: <ClipboardList className="w-4 h-4" /> },
         { route: 'student-exams', label: 'Exam Portal', icon: <FileText className="w-4 h-4" /> },
         { route: 'student-results', label: 'Results Transcript', icon: <FileBarChart className="w-4 h-4" /> },
+        { route: 'student-timetable', label: 'Class Timetable', icon: <CalendarClock className="w-4 h-4" /> },
       ],
-    },
-  ];
+    });
+  }
 
   if (canAccessTeacher) {
     navGroups.push({
       title: 'Teacher Workspace',
       items: [
+        { route: 'teacher-timetable', label: 'My Timetable', icon: <CalendarClock className="w-4 h-4" /> },
+        { route: 'teacher-attendance', label: 'Attendance', icon: <CalendarCheck className="w-4 h-4" /> },
         { route: 'teacher-notes', label: 'Upload Notes', icon: <Upload className="w-4 h-4" /> },
         { route: 'teacher-quiz', label: 'Create Quiz', icon: <ClipboardList className="w-4 h-4" /> },
         { route: 'teacher-exam', label: 'Create Exam', icon: <FileText className="w-4 h-4" /> },
         { route: 'teacher-gradebook', label: 'Record Results', icon: <GraduationCap className="w-4 h-4" /> },
+        { route: 'teacher-reports', label: 'Report to DOS', icon: <Send className="w-4 h-4" /> },
+      ],
+    });
+  }
+
+  if (canAccessDos) {
+    navGroups.push({
+      title: 'DOS Control Center',
+      items: [
+        { route: 'dos-overview', label: 'DOS Overview', icon: <BookOpen className="w-4 h-4" /> },
+        { route: 'dos-timetable', label: 'Teacher Timetables', icon: <CalendarClock className="w-4 h-4" /> },
+        { route: 'dos-study-control', label: 'Study System Control', icon: <Sliders className="w-4 h-4" /> },
+        { route: 'dos-supervision', label: 'Curriculum & Supervision', icon: <ClipboardCheck className="w-4 h-4" /> },
+        { route: 'dos-reports', label: 'Teacher & HT Reports', icon: <FileBarChart className="w-4 h-4" /> },
       ],
     });
   }
@@ -173,7 +246,9 @@ export function App() {
     navGroups.push({
       title: 'Headteacher',
       items: [
-        { route: 'headteacher', label: 'Oversight & Reports', icon: <FileBarChart className="w-4 h-4" /> },
+        { route: 'headteacher', label: 'Oversight & Analytics', icon: <FileBarChart className="w-4 h-4" /> },
+        { route: 'headteacher-dos-reports', label: 'DOS Submitted Reports', icon: <ClipboardCheck className="w-4 h-4" /> },
+        { route: 'headteacher-settings', label: 'Emergency Settings', icon: <Settings className="w-4 h-4" /> },
       ],
     });
   }
@@ -183,6 +258,14 @@ export function App() {
       title: 'Admin Console',
       items: [
         { route: 'admin-overview', label: 'Admin Dashboard', icon: <ShieldCheck className="w-4 h-4" /> },
+        {
+          route: 'admin-admissions',
+          label:
+            summary && summary.pendingAdmissions > 0
+              ? `Admissions (${summary.pendingAdmissions})`
+              : 'Admissions & Promotion',
+          icon: <Award className="w-4 h-4" />,
+        },
         { route: 'admin-users', label: 'Manage Users', icon: <Users className="w-4 h-4" /> },
         { route: 'admin-subjects', label: 'Manage Subjects', icon: <BookOpen className="w-4 h-4" /> },
         { route: 'admin-reports', label: 'School Reports', icon: <FileBarChart className="w-4 h-4" /> },
@@ -195,16 +278,29 @@ export function App() {
     const map: Record<WorkspaceRoute, string> = {
       start: 'General / Start Guide',
       'student-overview': 'Student Portal / Dashboard',
+      'student-admission': 'Student Portal / Admission & Annual Renewal',
       'student-notes': 'Student Portal / Notes',
       'student-quizzes': 'Student Portal / Quizzes',
       'student-exams': 'Student Portal / Examinations',
       'student-results': 'Student Portal / Results',
+      'student-timetable': 'Student Portal / Class Timetable',
       'teacher-notes': 'Teacher Workspace / Upload Notes',
       'teacher-quiz': 'Teacher Workspace / Create Quiz',
       'teacher-exam': 'Teacher Workspace / Create Exam',
       'teacher-gradebook': 'Teacher Workspace / Record Results',
+      'teacher-attendance': 'Teacher Workspace / Student Attendance',
+      'teacher-timetable': 'Teacher Workspace / My Timetable',
+      'teacher-reports': 'Teacher Workspace / Report to DOS',
+      'dos-overview': 'DOS Control Center / Overview',
+      'dos-timetable': 'DOS Control Center / Teacher Timetables',
+      'dos-study-control': 'DOS Control Center / Study System Control',
+      'dos-supervision': 'DOS Control Center / Curriculum & Supervision',
+      'dos-reports': 'DOS Control Center / Teacher & HT Reports',
       headteacher: 'Headteacher / Oversight Dashboard',
+      'headteacher-dos-reports': 'Headteacher / DOS Submitted Reports',
+      'headteacher-settings': 'Headteacher / Emergency Settings',
       'admin-overview': 'Admin Console / Dashboard',
+      'admin-admissions': 'Admin Console / Admissions & Promotion Policy',
       'admin-users': 'Admin Console / Manage Users',
       'admin-subjects': 'Admin Console / Manage Subjects',
       'admin-reports': 'Admin Console / School Reports',
@@ -214,10 +310,12 @@ export function App() {
   }
 
   function mapStudentSection(route: WorkspaceRoute): StudentSection {
+    if (route === 'student-admission') return 'admission';
     if (route === 'student-notes') return 'notes';
     if (route === 'student-quizzes') return 'quizzes';
     if (route === 'student-exams') return 'exams';
     if (route === 'student-results') return 'results';
+    if (route === 'student-timetable') return 'timetable';
     return 'overview';
   }
 
@@ -225,10 +323,22 @@ export function App() {
     if (route === 'teacher-quiz') return 'create-quiz';
     if (route === 'teacher-exam') return 'create-exam';
     if (route === 'teacher-gradebook') return 'gradebook';
+    if (route === 'teacher-attendance') return 'attendance';
+    if (route === 'teacher-timetable') return 'timetable';
+    if (route === 'teacher-reports') return 'reports';
     return 'notes';
   }
 
+  function mapDosSection(route: WorkspaceRoute): DosSection {
+    if (route === 'dos-timetable') return 'timetable';
+    if (route === 'dos-study-control') return 'study-control';
+    if (route === 'dos-supervision') return 'supervision';
+    if (route === 'dos-reports') return 'reports';
+    return 'overview';
+  }
+
   function mapAdminSection(route: WorkspaceRoute): AdminSection {
+    if (route === 'admin-admissions') return 'admissions';
     if (route === 'admin-users') return 'users';
     if (route === 'admin-subjects') return 'subjects';
     if (route === 'admin-reports') return 'reports';
@@ -367,24 +477,35 @@ export function App() {
                   School Management Quick Navigation
                 </h2>
                 <ol className="space-y-3 text-sm text-slate-600 list-decimal list-inside">
-                  <li>
-                    To access course notes, take interactive quizzes, download examinations, and
-                    view your transcript, open the{' '}
-                    <button
-                      type="button"
-                      onClick={() => setActiveRoute('student-overview')}
-                      className="font-semibold text-[#0F2D52] hover:underline cursor-pointer"
-                    >
-                      Student Portal
-                    </button>
-                    .
-                  </li>
-                  {canAccessTeacher && (
+                  {canAccessStudent && (
                     <li>
-                      To upload lecture notes, create quizzes and exams, or record grades, open the{' '}
+                      To access course notes, take interactive quizzes, download examinations, and
+                      view your transcript, open the{' '}
                       <button
                         type="button"
-                        onClick={() => setActiveRoute('teacher-notes')}
+                        onClick={() => setActiveRoute('student-overview')}
+                        className="font-semibold text-[#0F2D52] hover:underline cursor-pointer"
+                      >
+                        Student Portal
+                      </button>{' '}
+                      or open the{' '}
+                      <button
+                        type="button"
+                        onClick={() => setScreen('report-site')}
+                        className="font-semibold text-[#0F2D52] hover:underline cursor-pointer"
+                      >
+                        End-of-Term Student Report Site
+                      </button>
+                      .
+                    </li>
+                  )}
+                  {canAccessTeacher && (
+                    <li>
+                      To view your published timetable, take class attendance, upload lecture notes,
+                      record grades, or submit reports to the DOS, open the{' '}
+                      <button
+                        type="button"
+                        onClick={() => setActiveRoute('teacher-timetable')}
                         className="font-semibold text-[#0F2D52] hover:underline cursor-pointer"
                       >
                         Teacher Workspace
@@ -392,9 +513,24 @@ export function App() {
                       .
                     </li>
                   )}
+                  {canAccessDos && (
+                    <li>
+                      To prepare teacher timetables, manage study hours and pass marks, review
+                      teacher reports, and submit compiled reports to the Headteacher, open the{' '}
+                      <button
+                        type="button"
+                        onClick={() => setActiveRoute('dos-overview')}
+                        className="font-semibold text-[#0F2D52] hover:underline cursor-pointer"
+                      >
+                        DOS Control Center
+                      </button>
+                      .
+                    </li>
+                  )}
                   {canAccessHeadteacher && (
                     <li>
-                      To inspect school-wide pass rates, teacher reports, and student standings, open{' '}
+                      To inspect school-wide pass rates, review DOS submitted reports, or update
+                      Headteacher credentials in an emergency, open{' '}
                       <button
                         type="button"
                         onClick={() => setActiveRoute('headteacher')}
@@ -424,7 +560,7 @@ export function App() {
             </div>
           )}
 
-          {activeRoute.startsWith('student-') && (
+          {activeRoute.startsWith('student-') && canAccessStudent && (
             <StudentPortal
               user={user}
               token={token}
@@ -432,19 +568,28 @@ export function App() {
               onChangeSection={(sec) => {
                 const routeMap: Record<StudentSection, WorkspaceRoute> = {
                   overview: 'student-overview',
+                  admission: 'student-admission',
                   notes: 'student-notes',
                   quizzes: 'student-quizzes',
                   exams: 'student-exams',
                   results: 'student-results',
+                  timetable: 'student-timetable',
                 };
                 setActiveRoute(routeMap[sec]);
               }}
               directory={directory}
+              onSessionRefresh={(updatedUser, newToken) => {
+                setUser(updatedUser);
+                setToken(newToken);
+                loadDirectory(newToken);
+                loadSummary();
+              }}
             />
           )}
 
           {activeRoute.startsWith('teacher-') && canAccessTeacher && (
             <TeacherPortal
+              user={user}
               token={token}
               section={mapTeacherSection(activeRoute)}
               onChangeSection={(sec) => {
@@ -453,6 +598,9 @@ export function App() {
                   'create-quiz': 'teacher-quiz',
                   'create-exam': 'teacher-exam',
                   gradebook: 'teacher-gradebook',
+                  attendance: 'teacher-attendance',
+                  timetable: 'teacher-timetable',
+                  reports: 'teacher-reports',
                 };
                 setActiveRoute(routeMap[sec]);
               }}
@@ -460,9 +608,54 @@ export function App() {
             />
           )}
 
-          {activeRoute === 'headteacher' && canAccessHeadteacher && (
-            <HeadteacherPortal token={token} />
+          {activeRoute.startsWith('dos-') && canAccessDos && (
+            <DosPortal
+              token={token}
+              section={mapDosSection(activeRoute)}
+              onChangeSection={(sec) => {
+                const routeMap: Record<DosSection, WorkspaceRoute> = {
+                  overview: 'dos-overview',
+                  timetable: 'dos-timetable',
+                  'study-control': 'dos-study-control',
+                  supervision: 'dos-supervision',
+                  reports: 'dos-reports',
+                };
+                setActiveRoute(routeMap[sec]);
+              }}
+              onDirectoryChanged={() => {
+                loadDirectory(token);
+                loadSummary();
+              }}
+            />
           )}
+
+          {(activeRoute === 'headteacher' ||
+            activeRoute === 'headteacher-dos-reports' ||
+            activeRoute === 'headteacher-settings') &&
+            canAccessHeadteacher && (
+              <HeadteacherPortal
+                user={user}
+                token={token}
+                initialTab={
+                  activeRoute === 'headteacher-settings'
+                    ? 'settings'
+                    : activeRoute === 'headteacher-dos-reports'
+                    ? 'dos-reports'
+                    : 'school'
+                }
+                onSessionRefresh={(updatedUser, newToken) => {
+                  setUser(updatedUser);
+                  setToken(newToken);
+                  loadDirectory(newToken);
+                  loadSummary();
+                }}
+                onEmergencySignOut={handleSignOut}
+                onDirectoryChanged={() => {
+                  loadDirectory(token);
+                  loadSummary();
+                }}
+              />
+            )}
 
           {activeRoute.startsWith('admin-') && canAccessAdmin && (
             <AdminPortal
@@ -471,6 +664,7 @@ export function App() {
               onChangeSection={(sec) => {
                 const routeMap: Record<AdminSection, WorkspaceRoute> = {
                   overview: 'admin-overview',
+                  admissions: 'admin-admissions',
                   users: 'admin-users',
                   subjects: 'admin-subjects',
                   reports: 'admin-reports',
